@@ -30,7 +30,6 @@ export class HttpClient {
     }
 
     _validate(res, expectedStatus, method, endpoint) {
-        console.log("res.timings.duration :::: "+res.timings.duration);
         check(res, {
             [`${method} ${endpoint}: status ${expectedStatus}`]: (r) => r.status === expectedStatus,
             [`${method} ${endpoint}: response time < 4s`]: (r) => r.timings.duration < 4

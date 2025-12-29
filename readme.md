@@ -36,3 +36,10 @@ k6 run main.js --env JOURNEY=UserRegistration
 
 k6 run main.js --env JOURNEY=all
 ```
+
+```shell
+
+
+K6_WEB_DASHBOARD=true k6 run main.js --env JOURNEY=all --out influxdb=http://localhost:8086/k6d --web-dashboard-export=report.html
+
+```
