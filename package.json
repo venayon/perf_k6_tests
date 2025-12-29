@@ -1,0 +1,16 @@
+{
+  "name": "k6-nfr-test",
+  "version": "1.0.0",
+  "description": "Production-grade k6 NFR testing framework",
+  "scripts": {
+    "test": "k6 run main.js",
+    "test:local": "k6 run --env ENV=local main.js",
+    "test:staging": "k6 run --env ENV=staging main.js",
+    "test:production": "k6 run --env ENV=production main.js",
+    "generate-data": "node data-generator.js",
+    "lint": "eslint src/**/*.js"
+  },
+  "devDependencies": {
+    "eslint": "^8.0.0"
+  }
+}

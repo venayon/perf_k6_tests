@@ -1,0 +1,727 @@
+// ===== config/config.js =====
+export const config = {
+  influxDb: {
+    url: __ENV.INFLUX_URL || 'http://localhost:8086',
+    db: __ENV.INFLUX_DB || 'k6',
+    token: __ENV.INFLUX_TOKEN || ''
+  },
+  baseUrls: {
+    auth: __ENV.AUTH_URL || 'https://auth.api.example.com',
+    users: __ENV.USERS_URL || 'https://users.api.example.com',
+    orders: __ENV.ORDERS_URL || 'https://orders.api.example.com',
+    payment: __ENV.PAYMENT_URL || 'https://payment.api.example.com'
+  },
+  dataSource: __ENV.DATA_SOURCE || 'csv', // 'csv' or 'generated'
+  csvPath: __ENV.CSV_PATH || './data/users.csv',
+  journey: __ENV.JOURNEY || 'all' // 'all', 'UserRegistration', 'Checkout', etc.
+};
+
+// ===== utils/dataProvider.js =====
+import papaparse from 'https://jslib.k6.io/papaparse/5.1.1/index.js';
+import { SharedArray } from 'k6/data';
+
+/**
+ * DataProvider - Manages test data from CSV or generated sources
+ * Responsibility: Provide consistent test data across test iterations
+ */
+export class DataProvider {
+  constructor(source, csvPath) {
+    this.source = source;
+    this.data = source === 'csv' ? this._loadCsv(csvPath) : null;
+    this.generator = new DataGenerator();
+  }
+
+  /**
+   * Load CSV data using SharedArray for memory efficiency
+   * @param {string} path - Path to CSV file
+   * @returns {SharedArray} Parsed CSV data
+   */
+  _loadCsv(path) {
+    return new SharedArray('csvData', function() {
+      return papaparse.parse(open(path), { header: true }).data;
+    });
+  }
+
+  /**
+   * Get test data by index
+   * @param {number} index - Data index (typically VU number)
+   * @returns {Object} Test data object
+   */
+  getData(index) {
+    return this.source === 'csv'
+      ? this.data[index % this.data.length]
+      : this.generator.generate(index);
+  }
+}
+
+/**
+ * DataGenerator - Generates realistic test data
+ * Uses native JavaScript for random data generation
+ */
+class DataGenerator {
+  constructor() {
+    this.counter = 0;
+    this.syllables = "ba,be,bi,bo,bu,ca,ce,ci,co,cu,da,de,di,do,du,ra,re,ri,ro,ru,la,le,li,lo,lu,ma,me,mi,mo,mu".split(',');
+    this.letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  }
+
+  /**
+   * Generate complete test data record
+   * @param {number} seed - Seed for reproducible data
+   * @returns {Object} Generated test data
+   */
+  generate(seed) {
+    this.counter = seed;
+    const token = this._genToken();
+    const firstName = this._genName(2, 4);
+    const lastName = this._genName(2, 5);
+
+    return {
+      // User credentials
+      email: `${firstName.toLowerCase()}.${lastName.toLowerCase()}${seed}@test.com`,
+      password: `Pass@${this._rnd(1000, 9999)}`,
+      firstName: firstName,
+      lastName: lastName,
+
+      // Personal details
+      dob: this._genDate(1940, 2005),
+      phone: `+44${this._rnd(1000000000, 9999999999)}`,
+
+      // Payment details
+      cardNumber: '4111111111111111',
+      cvv: this._rnd(100, 999).toString(),
+      expiryMonth: this._rnd(1, 12).toString().padStart(2, '0'),
+      expiryYear: this._rnd(2025, 2030).toString(),
+
+      // Address details
+      addressId: `addr_${token}`,
+      uprn: this.counter,
+      addressLine1: `${this._rnd(1, 9999)} ${this._genName(2, 3)} ${this._genName(2, 3)} Street`,
+      addressLine2: `Unit ${this._rnd(1, 500)}-${this._pick(this.letters)}`,
+      town: this._genName(2, 4),
+      county: this._genName(2, 4),
+      postcode: this._genPostcode(),
+      country: 'United Kingdom',
+      countryCode: 'GB',
+
+      // Location data
+      longitude: this._rndFloat(-4.5, -3.9, 6),
+      latitude: this._rndFloat(55.7, 56.1, 6),
+
+      // Metadata
+      token: token,
+      timestamp: Date.now()
+    };
+  }
+
+  /**
+   * Generate random integer between min and max (inclusive)
+   * @private
+   */
+  _rnd(min, max) {
+    return Math.floor(Math.random() * (max - min + 1)) + min;
+  }
+
+  /**
+   * Generate random float with specified precision
+   * @private
+   */
+  _rndFloat(min, max, precision = 6) {
+    return +(Math.random() * (max - min) + min).toFixed(precision);
+  }
+
+  /**
+   * Pick random element from array
+   * @private
+   */
+  _pick(arr) {
+    return arr[this._rnd(0, arr.length - 1)];
+  }
+
+  /**
+   * Generate random name from syllables
+   * @private
+   */
+  _genName(minSyllables = 2, maxSyllables = 4) {
+    let name = "";
+    const syllableCount = this._rnd(minSyllables, maxSyllables);
+    for (let i = 0; i < syllableCount; i++) {
+      name += this._pick(this.syllables);
+    }
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+
+  /**
+   * Generate random date in YYYY-MM-DD format
+   * @private
+   */
+  _genDate(startYear = 1940, endYear = 2005) {
+    const year = this._rnd(startYear, endYear);
+    const month = this._rnd(1, 12);
+    const day = this._rnd(1, 28);
+    return `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+  }
+
+  /**
+   * Generate UK-style postcode
+   * @private
+   */
+  _genPostcode() {
+    return `${this._pick(this.letters)}${this._rnd(1, 9)}${this._pick(this.letters)} ${this._rnd(1, 9)}${this._pick(this.letters)}${this._pick(this.letters)}`;
+  }
+
+  /**
+   * Generate unique token
+   * @private
+   */
+  _genToken() {
+    return Date.now().toString(36) +
+           Math.random().toString(36).slice(2) +
+           (++this.counter).toString(36);
+  }
+}
+
+// ===== utils/httpClient.js =====
+import http from 'k6/http';
+import { check } from 'k6';
+
+export class HttpClient {
+  constructor(baseUrl) {
+    this.baseUrl = baseUrl;
+    this.headers = { 'Content-Type': 'application/json' };
+  }
+
+  setAuthToken(token) {
+    this.headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  get(endpoint, expectedStatus = 200) {
+    const res = http.get(`${this.baseUrl}${endpoint}`, { headers: this.headers });
+    this._validate(res, expectedStatus, 'GET', endpoint);
+    return res;
+  }
+
+  post(endpoint, payload, expectedStatus = 201) {
+    const res = http.post(`${this.baseUrl}${endpoint}`, JSON.stringify(payload), { headers: this.headers });
+    this._validate(res, expectedStatus, 'POST', endpoint);
+    return res;
+  }
+
+  delete(endpoint, expectedStatus = 204) {
+    const res = http.del(`${this.baseUrl}${endpoint}`, null, { headers: this.headers });
+    this._validate(res, expectedStatus, 'DELETE', endpoint);
+    return res;
+  }
+
+  _validate(res, expectedStatus, method, endpoint) {
+    check(res, {
+      [`${method} ${endpoint}: status ${expectedStatus}`]: (r) => r.status === expectedStatus,
+      [`${method} ${endpoint}: response time < 2s`]: (r) => r.timings.duration < 2000
+    });
+  }
+}
+
+// ===== journeys/baseJourney.js =====
+export class BaseJourney {
+  constructor(name, clients, dataProvider) {
+    this.name = name;
+    this.clients = clients;
+    this.dataProvider = dataProvider;
+    this.context = {};
+  }
+
+  execute(vuIndex) {
+    throw new Error('execute() must be implemented');
+  }
+
+  _setContext(key, value) {
+    this.context[key] = value;
+  }
+
+  _getContext(key) {
+    return this.context[key];
+  }
+}
+
+// ===== journeys/userRegistrationJourney.js =====
+import { sleep } from 'k6';
+
+export class UserRegistrationJourney extends BaseJourney {
+  execute(vuIndex) {
+    const userData = this.dataProvider.getData(vuIndex);
+
+    // Step 1: Register user
+    const regRes = this.clients.auth.post('/register', {
+      email: userData.email,
+      password: userData.password,
+      firstName: userData.firstName,
+      lastName: userData.lastName
+    });
+    this._setContext('userId', regRes.json('userId'));
+    sleep(0.5);
+
+    // Step 2: Login
+    const loginRes = this.clients.auth.post('/login', {
+      email: userData.email,
+      password: userData.password
+    }, 200);
+    const token = loginRes.json('token');
+    this._setContext('token', token);
+
+    // Set token for all clients
+    Object.values(this.clients).forEach(client => client.setAuthToken(token));
+    sleep(0.5);
+
+    // Step 3: Get user profile
+    this.clients.users.get(`/profile/${this._getContext('userId')}`);
+    sleep(0.3);
+
+    // Step 4: Update profile
+    this.clients.users.post(`/profile/${this._getContext('userId')}`, {
+      phone: '+1234567890',
+      address: '123 Test St'
+    }, 200);
+    sleep(0.5);
+
+    // Step 5: Create order
+    const orderRes = this.clients.orders.post('/orders', {
+      items: [{ id: 'item1', quantity: 2 }],
+      totalAmount: 99.99
+    });
+    this._setContext('orderId', orderRes.json('orderId'));
+    sleep(0.5);
+
+    // Step 6: Get order details
+    this.clients.orders.get(`/orders/${this._getContext('orderId')}`);
+    sleep(0.3);
+
+    // Step 7: Add payment method
+    const paymentRes = this.clients.payment.post('/payment-methods', {
+      cardNumber: userData.cardNumber,
+      cvv: userData.cvv,
+      expiryMonth: '12',
+      expiryYear: '2025'
+    });
+    this._setContext('paymentMethodId', paymentRes.json('paymentMethodId'));
+    sleep(0.5);
+
+    // Step 8: Process payment
+    this.clients.payment.post('/payments', {
+      orderId: this._getContext('orderId'),
+      paymentMethodId: this._getContext('paymentMethodId'),
+      amount: 99.99
+    });
+    sleep(0.5);
+
+    // Step 9: Get payment status
+    this.clients.payment.get(`/payments/order/${this._getContext('orderId')}`);
+    sleep(0.3);
+
+    // Step 10: Update order status
+    this.clients.orders.post(`/orders/${this._getContext('orderId')}/status`, {
+      status: 'confirmed'
+    }, 200);
+    sleep(0.5);
+
+    // Step 11: Get all user orders
+    this.clients.orders.get(`/orders/user/${this._getContext('userId')}`);
+    sleep(0.3);
+
+    // Step 12: Cancel order
+    this.clients.orders.post(`/orders/${this._getContext('orderId')}/cancel`, {}, 200);
+    sleep(0.5);
+
+    // Step 13: Delete payment method
+    this.clients.payment.delete(`/payment-methods/${this._getContext('paymentMethodId')}`);
+    sleep(0.3);
+
+    // Step 14: Delete order
+    this.clients.orders.delete(`/orders/${this._getContext('orderId')}`);
+    sleep(0.3);
+
+    // Step 15: Logout
+    this.clients.auth.post('/logout', {}, 200);
+  }
+}
+
+// ===== main.js =====
+/**
+ * K6 Performance Test Suite - Main Entry Point
+ *
+ * Architecture Pattern: Test Runner (similar to JUnit Runner)
+ * - TestSuite: Manages test lifecycle and execution
+ * - JourneyRegistry: Discovers and registers test journeys
+ * - ExecutionContext: Provides test fixtures and dependencies
+ */
+
+import { config } from './config/config.js';
+import { DataProvider } from './utils/dataProvider.js';
+import { HttpClient } from './utils/httpClient.js';
+import { UserRegistrationJourney } from './journeys/userRegistrationJourney.js';
+import { group } from 'k6';
+
+/**
+ * K6 Test Options Configuration
+ * Similar to JUnit @Test annotations and test suite configuration
+ */
+export let options = {
+  vus: __ENV.VUS || 1,
+  duration: __ENV.DURATION || '30s',
+  thresholds: {
+    http_req_duration: ['p(95)<2000'],      // 95th percentile < 2s
+    http_req_failed: ['rate<0.1'],          // Error rate < 10%
+    'http_req_duration{journey:*}': ['p(95)<2000']  // Per-journey metrics
+  },
+  tags: {
+    test_suite: 'api_performance',
+    environment: __ENV.TEST_ENV || 'dev'
+  }
+};
+
+// Configure InfluxDB output for Grafana dashboards
+if (config.influxDb.url) {
+  options.ext = {
+    loadimpact: {
+      projectID: 3525134,
+      name: 'API Performance Test'
+    }
+  };
+}
+
+/**
+ * ExecutionContext - Provides test fixtures and dependencies
+ * Similar to JUnit @BeforeClass setup
+ * Responsibility: Initialize and manage shared test resources
+ */
+class ExecutionContext {
+  constructor() {
+    this.dataProvider = null;
+    this.clients = {};
+  }
+
+  /**
+   * Initialize test context before execution
+   * @returns {ExecutionContext} Configured context instance
+   */
+  setup() {
+    this._initializeDataProvider();
+    this._initializeHttpClients();
+    return this;
+  }
+
+  /**
+   * Initialize data provider based on configuration
+   * @private
+   */
+  _initializeDataProvider() {
+    this.dataProvider = new DataProvider(config.dataSource, config.csvPath);
+    console.log(`Data Provider initialized: ${config.dataSource} source`);
+  }
+
+  /**
+   * Initialize HTTP clients for each API base URL
+   * @private
+   */
+  _initializeHttpClients() {
+    Object.entries(config.baseUrls).forEach(([name, url]) => {
+      this.clients[name] = new HttpClient(url);
+    });
+    console.log(`HTTP Clients initialized: ${Object.keys(this.clients).join(', ')}`);
+  }
+
+  /**
+   * Get configured data provider
+   * @returns {DataProvider}
+   */
+  getDataProvider() {
+    return this.dataProvider;
+  }
+
+  /**
+   * Get HTTP clients map
+   * @returns {Object} Map of service name to HttpClient
+   */
+  getClients() {
+    return this.clients;
+  }
+}
+
+/**
+ * JourneyRegistry - Discovers and manages test journeys
+ * Similar to JUnit test discovery and @Test method registration
+ * Responsibility: Journey lifecycle management and discovery
+ */
+class JourneyRegistry {
+  constructor(context) {
+    this.context = context;
+    this.journeys = new Map();
+  }
+
+  /**
+   * Register a journey for execution
+   * @param {string} name - Unique journey identifier
+   * @param {Function} JourneyClass - Journey class constructor
+   * @returns {JourneyRegistry} For method chaining
+   */
+  register(name, JourneyClass) {
+    const journey = new JourneyClass(
+      name,
+      this.context.getClients(),
+      this.context.getDataProvider()
+    );
+    this.journeys.set(name, journey);
+    return this;
+  }
+
+  /**
+   * Get journey by name
+   * @param {string} name - Journey identifier
+   * @returns {BaseJourney|undefined}
+   */
+  get(name) {
+    return this.journeys.get(name);
+  }
+
+  /**
+   * Get all registered journeys
+   * @returns {Array<BaseJourney>}
+   */
+  getAll() {
+    return Array.from(this.journeys.values());
+  }
+
+  /**
+   * Get all journey names
+   * @returns {Array<string>}
+   */
+  getNames() {
+    return Array.from(this.journeys.keys());
+  }
+
+  /**
+   * Check if journey exists
+   * @param {string} name - Journey identifier
+   * @returns {boolean}
+   */
+  has(name) {
+    return this.journeys.has(name);
+  }
+}
+
+/**
+ * TestSuite - Main test orchestrator
+ * Similar to JUnit test runner
+ * Responsibility: Test selection, validation, and execution
+ */
+class TestSuite {
+  constructor(registry, journeyFilter) {
+    this.registry = registry;
+    this.journeyFilter = journeyFilter;
+    this.selectedJourneys = [];
+  }
+
+  /**
+   * Initialize test suite - select and validate journeys
+   * Similar to JUnit @BeforeClass
+   */
+  initialize() {
+    this._selectJourneys();
+    this._validateSelection();
+    this._logTestPlan();
+  }
+
+  /**
+   * Select journeys based on filter
+   * @private
+   */
+  _selectJourneys() {
+    if (this.journeyFilter === 'all') {
+      this.selectedJourneys = this.registry.getAll();
+    } else {
+      const journey = this.registry.get(this.journeyFilter);
+      if (journey) {
+        this.selectedJourneys = [journey];
+      }
+    }
+  }
+
+  /**
+   * Validate journey selection
+   * @private
+   * @throws {Error} If journey not found
+   */
+  _validateSelection() {
+    if (this.selectedJourneys.length === 0) {
+      const available = this.registry.getNames().join(', ');
+      throw new Error(
+        `❌ Journey '${this.journeyFilter}' not found.\n` +
+        `Available journeys: ${available}\n` +
+        `Use --env JOURNEY=<name> or --env JOURNEY=all`
+      );
+    }
+  }
+
+  /**
+   * Log test execution plan
+   * @private
+   */
+  _logTestPlan() {
+    console.log('='.repeat(60));
+    console.log('🚀 K6 Performance Test Suite');
+    console.log('='.repeat(60));
+    console.log(`Environment: ${options.tags.environment}`);
+    console.log(`Virtual Users: ${options.vus}`);
+    console.log(`Duration: ${options.duration}`);
+    console.log(`Journey Filter: ${this.journeyFilter}`);
+    console.log(`Selected Journeys: ${this.selectedJourneys.map(j => j.name).join(', ')}`);
+    console.log('='.repeat(60));
+  }
+
+  /**
+   * Execute all selected journeys
+   * Similar to JUnit @Test method execution
+   * @param {number} vuIndex - Virtual user index
+   */
+  run(vuIndex) {
+    this.selectedJourneys.forEach(journey => {
+      this._executeJourney(journey, vuIndex);
+    });
+  }
+
+  /**
+   * Execute single journey with error handling
+   * @private
+   * @param {BaseJourney} journey - Journey to execute
+   * @param {number} vuIndex - Virtual user index
+   */
+  _executeJourney(journey, vuIndex) {
+    group(journey.name, () => {
+      try {
+        journey.execute(vuIndex);
+      } catch (error) {
+        console.error(`❌ Journey '${journey.name}' failed for VU ${vuIndex}:`, error.message);
+        throw error; // Re-throw to mark test as failed
+      }
+    });
+  }
+}
+
+// =============================================================================
+// TEST SUITE SETUP (Similar to JUnit Suite Configuration)
+// =============================================================================
+
+/**
+ * Setup phase - Initialize execution context and registry
+ */
+const context = new ExecutionContext().setup();
+const registry = new JourneyRegistry(context);
+
+/**
+ * Register test journeys here
+ * Add new journeys by calling registry.register(name, JourneyClass)
+ *
+ * Example:
+ *   registry.register('UserRegistration', UserRegistrationJourney)
+ *           .register('Checkout', CheckoutJourney)
+ *           .register('ReturnOrder', ReturnOrderJourney);
+ */
+registry
+  .register('UserRegistration', UserRegistrationJourney);
+  // .register('Checkout', CheckoutJourney)
+  // .register('ReturnOrder', ReturnOrderJourney);
+
+/**
+ * Initialize test suite with journey filter
+ */
+const testSuite = new TestSuite(registry, config.journey);
+testSuite.initialize();
+
+// =============================================================================
+// TEST EXECUTION (K6 Entry Point)
+// =============================================================================
+
+/**
+ * Default function - K6 test execution entry point
+ * Similar to JUnit test runner calling @Test methods
+ * Called once per iteration per virtual user
+ */
+export default function() {
+  testSuite.run(__VU);
+}
+
+/**
+ * Setup function - Called once before test starts
+ * Similar to JUnit @BeforeAll
+ */
+export function setup() {
+  console.log('✅ Test setup complete');
+  return { startTime: new Date().toISOString() };
+}
+
+/**
+ * Teardown function - Called once after test completes
+ * Similar to JUnit @AfterAll
+ * @param {Object} data - Data returned from setup()
+ */
+export function teardown(data) {
+  console.log('='.repeat(60));
+  console.log('✅ Test execution complete');
+  console.log(`Started at: ${data.startTime}`);
+  console.log(`Completed at: ${new Date().toISOString()}`);
+  console.log('='.repeat(60));
+}
+
+// ===== data/users.csv =====
+// email,password,firstName,lastName,dob,phone,cardNumber,cvv,expiryMonth,expiryYear,addressLine1,addressLine2,town,county,postcode,country
+// john.doe@test.com,Pass@1234,John,Doe,1985-06-15,+441234567890,4111111111111111,123,12,2026,"10 Main Street","Apt 5A",London,Greater London,SW1A 1AA,United Kingdom
+// jane.smith@test.com,Pass@5678,Jane,Smith,1990-03-22,+449876543210,4111111111111111,456,06,2027,"25 High Street","Unit 3B",Manchester,Greater Manchester,M1 1AA,United Kingdom
+// bob.wilson@test.com,Pass@9012,Bob,Wilson,1982-11-08,+441122334455,4111111111111111,789,09,2028,"42 Oak Avenue","Suite 12",Edinburgh,Midlothian,EH1 1AA,United Kingdom
+
+// ===== .gitlab-ci.yml =====
+// stages:
+//   - test
+//
+// performance_test:
+//   stage: test
+//   image: grafana/k6:latest
+//   script:
+//     - k6 run main.js
+//       --out influxdb=${INFLUX_URL}
+//       --env AUTH_URL=${AUTH_URL}
+//       --env USERS_URL=${USERS_URL}
+//       --env ORDERS_URL=${ORDERS_URL}
+//       --env PAYMENT_URL=${PAYMENT_URL}
+//       --env VUS=10
+//       --env DURATION=5m
+//       --env JOURNEY=${JOURNEY:-all}
+//   only:
+//     - main
+//     - develop
+//
+// # Run specific journey from GitLab UI:
+// # Set JOURNEY variable in CI/CD settings or pipeline trigger
+
+// ===== run.sh (Standalone execution) =====
+// #!/bin/bash
+// export AUTH_URL="https://auth.api.example.com"
+// export USERS_URL="https://users.api.example.com"
+// export ORDERS_URL="https://orders.api.example.com"
+// export PAYMENT_URL="https://payment.api.example.com"
+// export INFLUX_URL="http://localhost:8086"
+// export INFLUX_DB="k6"
+// export VUS=5
+// export DURATION="2m"
+// export DATA_SOURCE="csv"  # or "generated"
+// export CSV_PATH="./data/users.csv"
+// export JOURNEY="UserRegistration"  # or "all", "Checkout", etc.
+//
+// k6 run main.js --out influxdb=${INFLUX_URL}/${INFLUX_DB}
+//
+// # Run specific journey:
+// # k6 run main.js --env JOURNEY=UserRegistration
+//
+// # Run all journeys:
+// # k6 run main.js --env JOURNEY=all
+//
+// # List available journeys:
+// # grep "new.*Journey" main.js
